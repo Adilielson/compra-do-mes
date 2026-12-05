@@ -50,3 +50,14 @@ Nunca coloque `service_role`, tokens privados ou dados pessoais no repositório 
 - `vercel.json`: configurações de cache.
 
 Código do projeto: https://github.com/Adilielson/compra-do-mes
+
+
+## Supabase — sincronização de estoque (dez/2026)
+
+Banco dedicado em `sa-east-1`, com Auth, RLS por conta e histórico de 20 revisões. O banco já recebeu a migração em `supabase/migrations/`.
+
+**Atenção:** a primeira importação NUNCA é automática. No atalho que contém o estoque correto: abra **Organizar**, clique **Baixar backup**, entre com a conta e clique **Enviar este aparelho**. Em outro celular use a mesma conta e **Usar lista da nuvem**.
+
+**E-mail:** o Supabase Free de teste só envia mensagens a membros autorizados da organização. Para cadastro e recuperação de senha dos demais familiares, configure SMTP personalizado em **Supabase → Authentication → SMTP Settings**.
+
+Arquivos: `cloud-sync.js` (sincronização), `supabase-config.js` (somente chave publicável), `supabase/migrations/` (schema reproduzível). O app continua funcionando sem internet; alterações são sincronizadas após retorno da conexão quando a conta já está vinculada.
