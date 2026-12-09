@@ -177,7 +177,7 @@ if(!config?.url || !config?.publishableKey || !bridge){
     }catch{setStatus('Ocorreu um erro de conexão. Seus dados locais continuam salvos.');}
     finally{btn.disabled=false;paint()}
   });
-  window.CompraCloud={localChanged:markPending};
+  window.CompraCloud={localChanged:markPending,getDb:()=>db};
   window.addEventListener('compra:render',paint);
   window.addEventListener('online',()=>{if(user)startSession(user)});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&user)startSession(user)});
