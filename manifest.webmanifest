@@ -1,18 +1,24 @@
 {
   "name": "Compra do Mês",
   "short_name": "Compra do Mês",
-  "description": "Lista de compras com receitas e sugestões de refeições",
+  "description": "Sua despensa, suas compras e suas receitas em um só lugar.",
   "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f5f8f5",
-  "theme_color": "#28654b",
+  "background_color": "#F7F7F8",
+  "theme_color": "#EA1D2C",
   "icons": [
     {
       "src": "/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any maskable"
     }
   ]
