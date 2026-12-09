@@ -1,6 +1,6 @@
 /* Compra do Mês: aplicativo autocontido com cache offline. */
-const CACHE='compra-do-mes-pantry-push-v5';
-const SHELL=['/','/index.html','/manifest.webmanifest','/icon.svg'];
+const CACHE='compra-do-mes-red-design-v6';
+const SHELL=['/','/index.html','/manifest.webmanifest','/icon.svg','/design-system.css'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',event=>{
