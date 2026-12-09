@@ -66,8 +66,8 @@
   const SUB={azeite:[['oleo','Óleo culinário pode funcionar para refogar, alterando o sabor.'],['manteiga','Manteiga pode funcionar em refogados leves, mas muda a receita.']],oleo:[['manteiga','Para grelhar, manteiga é uma adaptação possível; atenção ao calor.']], 'cebola-roxa':[['cebola','Cebola comum muda um pouco o sabor e a cor.']], 'tomate-cereja':[['tomate','Tomate comum picado é uma adaptação de textura.']], 'salsinha':[['coentro','Coentro muda bastante o sabor; use apenas se gostar.']], 'paprica-defumada':[['paprica-doce','A páprica doce não tem o sabor defumado da receita.']]};
   const mkDate=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
   const key='compra-do-mes-receitas-preferencias-v1';
-  let prefs={meal:null,detail:null,notifications:false,search:'',onlyReady:false,offsets:{},dismissed:{},favs:[]};
-  try{const from=JSON.parse(localStorage.getItem(key)||'{}');if(from&&typeof from==='object')prefs={...prefs,...from,meal:null,search:'',detail:null,notifications:false,offsets:from.offsets||{},dismissed:from.dismissed||{},favs:Array.isArray(from.favs)?from.favs:[]};}catch(_){ }
+  let prefs={meal:null,detail:null,notifications:false,search:'',onlyReady:false,offsets:{},saladOffsets:{},dismissed:{},favs:[]};
+  try{const from=JSON.parse(localStorage.getItem(key)||'{}');if(from&&typeof from==='object')prefs={...prefs,...from,meal:null,search:'',detail:null,notifications:false,offsets:from.offsets||{},saladOffsets:from.saladOffsets||{},dismissed:from.dismissed||{},favs:Array.isArray(from.favs)?from.favs:[]};}catch(_){ }
   function persist(){try{const {search,detail,notifications,...stored}=prefs;localStorage.setItem(key,JSON.stringify(stored));}catch(_){ }}
   function mealNow(d=new Date()){const h=d.getHours();return h>=5&&h<10?'cafe':h>=10&&h<15?'almoco':h>=15&&h<18?'lanche':'janta';}
   function holiday(d=new Date()){const m=d.getMonth()+1,day=d.getDate();if((m===12&&day>=1&&day<=27))return {id:'natal',label:'🎄 Especial de Natal',subtitle:'Ideias para a ceia e reuniões em família'};if(m===6)return {id:'junina',label:'🌽 Clima de Festa Junina',subtitle:'Pratos típicos para os dias de junho'};
@@ -104,29 +104,76 @@
   }
 
   // Refeições completas: a proteína usa receita verificada; os outros itens são acompanhamentos sugeridos.
+
+  function saladChoices(state){
+    return R.filter(r=>r.kind==='salada')
+      .map(r=>({...r,fit:assess(r,state)}))
+      .sort((a,b)=>a.fit.missing.length-b.fit.missing.length||b.fit.score-a.fit.score||a.minutes-b.minutes);
+  }
+  function rotateDay(){return Math.floor(new Date(mkDate(new Date())+'T12:00:00').getTime()/86400000);}
+  function chosenSalad(recipe,state){
+    const candidates=saladChoices(state);
+    const ready=candidates.filter(s=>s.fit.missing.length===0);
+    const almost=candidates.filter(s=>s.fit.missing.length>0&&s.fit.missing.length<=2&&s.fit.score>=.4);
+    const pool=(ready.length>=4?ready.slice(0,8):[...ready,...almost.slice(0,Math.max(2,6-ready.length))]);
+    const options=pool.length?pool:candidates.slice(0,5);
+    if(!options.length)return null;
+    const offset=Number(prefs.saladOffsets[recipe.id]||0);
+    const salt=recipe.id.split('').reduce((a,ch)=>a+ch.charCodeAt(0),0);
+    return options[((rotateDay()+salt+offset)%options.length+options.length)%options.length];
+  }
   function mealPlate(recipe,state){
     const stock=actualStock(state);
-    const salads=[{title:'Salada de tomate e cebola',keys:['tomate','cebola']},{title:'Salada de tomate e pepino',keys:['tomate','pepino']},{title:'Salada de repolho e cenoura',keys:['repolho','cenoura']},{title:'Salada de tomate',keys:['tomate']},{title:'Salada de pepino',keys:['pepino']},{title:'Salada de repolho',keys:['repolho']}];
-    const salad=salads.find(s=>s.keys.every(k=>stock.has(k)))||{title:'Salada de tomate',keys:['tomate']};
-    const sides=[{icon:'🍚',title:'Arroz branco',keys:['arroz']},{icon:'🫘',title:'Feijão',keys:['feijao']},{icon:'🥗',title:salad.title,keys:salad.keys}];
-    return {sides:sides.map(s=>({...s,ready:s.keys.every(k=>stock.has(k))})),missing:[...new Set(sides.flatMap(s=>s.keys).filter(k=>!stock.has(k)))],proteinReady:stock.has(recipe.protein)};
+    const salad=chosenSalad(recipe,state);
+    const sides=[{icon:'🍚',title:'Arroz branco',keys:['arroz']},{icon:'🫘',title:'Feijão',keys:['feijao']}];
+    if(salad)sides.push({icon:'🥗',title:salad.title,keys:salad.ingredients.filter(x=>!x[2]).map(x=>x[0]),saladId:salad.id});
+    const missing=[...new Set(sides.flatMap(s=>s.keys).filter(k=>!stock.has(k)))];
+    return {salad,sides:sides.map(x=>({...x,ready:x.keys.every(k=>stock.has(k))})),missing,proteinReady:stock.has(recipe.protein)};
   }
   function mealPlateMarkup(recipe,state){
     if(!recipe.plate)return '';
     const info=mealPlate(recipe,state);
     const list=info.sides.map(s=>'<div class="rc-pf-row"><span>'+s.icon+'</span><strong>'+esc(s.title)+'</strong><small class="'+(s.ready?'ok':'no')+'">'+(s.ready?'✓ Em casa':'+ Repor')+'</small></div>').join('');
-    return '<section class="rc-pf"><div class="rc-pf-title"><strong>🍛 Almoço brasileiro completo</strong><small>Montado com base no seu estoque</small></div><div class="rc-pf-row"><span>'+recipe.emoji+'</span><strong>'+esc(recipe.title)+'</strong><small class="'+(info.proteinReady?'ok':'no')+'">'+(info.proteinReady?'✓ Em casa':'+ Repor')+'</small></div>'+list+'<p>Os acompanhamentos compõem o prato; abaixo ensinamos somente a carne ou o prato especial, com fonte identificada.</p></section>';
+    const controls=info.salad?'<div class="rc-pf-actions"><button type="button" data-recipe-action="salad-next" data-recipe-id="'+esc(recipe.id)+'">🥗 Outra salada ⟳</button><button type="button" data-recipe-action="open" data-recipe-id="'+esc(info.salad.id)+'">Ver preparo da salada ↗</button></div><small class="rc-pf-source">Salada verificada: '+esc(info.salad.source)+'</small>':'';
+    return '<section class="rc-pf"><div class="rc-pf-title"><strong>🍛 Almoço brasileiro completo</strong><small>Proteína + arroz + feijão + salada diferente</small></div><div class="rc-pf-row"><span>'+recipe.emoji+'</span><strong>'+esc(recipe.title)+'</strong><small class="'+(info.proteinReady?'ok':'no')+'">'+(info.proteinReady?'✓ Em casa':'+ Repor')+'</small></div>'+list+controls+'<p>A receita detalhada é a da carne; você também pode abrir o preparo da salada. Produtos faltantes são indicados separadamente.</p></section>';
   }
-  function assess(recipe,state){const stock=actualStock(state);const needed=recipe.ingredients.filter(x=>!x[2]);const rows=recipe.ingredients.map(([k,amount,optional])=>{let status=stock.has(k)?'have':'missing';let substitution=null;if(status==='missing'){for(const [other,explanation] of (SUB[k]||[])){if(stock.has(other)){status='adapt';substitution={name:KEY_NAMES[other],explanation};break;}}}return {k,amount,optional:!!optional,status,substitution};});const base=rows.filter(x=>!x.optional);const matched=base.filter(x=>x.status==='have').length, adapted=base.filter(x=>x.status==='adapt').length;const missing=base.filter(x=>x.status==='missing');const plate=recipe.plate?mealPlate(recipe,state):null;const sideKeys=plate?plate.sides.flatMap(s=>s.keys):[];const sideMatched=sideKeys.filter(k=>actualStock(state).has(k)).length;return {rows,needed:base.length,matched,adapted,missing,plate,proteinReady:!!plate?.proteinReady,sideMissing:plate?.missing||[],score:(matched+.65*adapted+sideMatched)/(base.length+sideKeys.length||1),ready:missing.length===0&&adapted===0&&!(plate?.missing.length),canAdapt:missing.length===0&&adapted>0&&!(plate?.missing.length)};}
+    function assess(recipe,state){const stock=actualStock(state);const needed=recipe.ingredients.filter(x=>!x[2]);const rows=recipe.ingredients.map(([k,amount,optional])=>{let status=stock.has(k)?'have':'missing';let substitution=null;if(status==='missing'){for(const [other,explanation] of (SUB[k]||[])){if(stock.has(other)){status='adapt';substitution={name:KEY_NAMES[other],explanation};break;}}}return {k,amount,optional:!!optional,status,substitution};});const base=rows.filter(x=>!x.optional);const matched=base.filter(x=>x.status==='have').length, adapted=base.filter(x=>x.status==='adapt').length;const missing=base.filter(x=>x.status==='missing');const plate=recipe.plate?mealPlate(recipe,state):null;const sideKeys=plate?plate.sides.flatMap(s=>s.keys):[];const sideMatched=sideKeys.filter(k=>actualStock(state).has(k)).length;return {rows,needed:base.length,matched,adapted,missing,plate,proteinReady:!!plate?.proteinReady,sideMissing:plate?.missing||[],score:(matched+.65*adapted+sideMatched)/(base.length+sideKeys.length||1),ready:missing.length===0&&adapted===0&&!(plate?.missing.length),canAdapt:missing.length===0&&adapted>0&&!(plate?.missing.length)};}
   function listFor(meal,state,includeAll=false){const event=holiday();return R.filter(x=>meal==='almoco'?x.plate:includeAll||x.meals.includes(meal)||x.season&&x.season===event?.id).map(x=>({...x,fit:assess(x,state)})).sort((a,b)=>(meal==='almoco'?Number(b.fit.proteinReady)-Number(a.fit.proteinReady):0)||(b.fit.score-a.fit.score)||a.fit.missing.length-b.fit.missing.length||a.minutes-b.minutes);}
-  function dailyPick(meal,state,rank=0){const choices=listFor(meal,state).filter(x=>x.meals.includes(meal));if(!choices.length)return null;const available=meal==='almoco'?choices.filter(x=>x.fit.proteinReady):[];const ready=choices.filter(x=>x.fit.ready);const good=choices.filter(x=>x.fit.score>=.7);const from=meal==='almoco'?(available.length?available:choices):(ready.length?ready:good.length?good:choices);const date=mkDate(new Date());const num=date.split('-').join('').split('').reduce((a,b)=>a+Number(b),0);const offset=Number(prefs.offsets[date+'-'+meal]||0);return from[(num+offset+rank)%Math.min(from.length,meal==='almoco'?4:5)];}
-  const ico={bell:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>',clock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',right:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m9 5 7 7-7 7"/></svg>'};
+
+  function dailyPick(meal,state,rank=0){
+    const choices=listFor(meal,state).filter(x=>x.meals.includes(meal));
+    if(!choices.length)return null;
+    const date=mkDate(new Date()),offset=Number(prefs.offsets[date+'-'+meal]||0)+rank;
+    if(meal==='almoco'){
+      const withMeat=choices.filter(x=>x.fit.proteinReady);
+      const source=withMeat.length?withMeat:choices;
+      const groups=new Map();
+      source.forEach(x=>{if(!groups.has(x.protein))groups.set(x.protein,[]);groups.get(x.protein).push(x);});
+      const ordered=[...groups.values()];
+      const day=rotateDay();
+      const groupIndex=((day+offset)%ordered.length+ordered.length)%ordered.length;
+      const candidates=ordered[groupIndex];
+      const recipeIndex=((Math.floor(day/ordered.length)+Math.floor(offset/ordered.length))%candidates.length+candidates.length)%candidates.length;
+      return candidates[recipeIndex];
+    }
+    const ready=choices.filter(x=>x.fit.ready),good=choices.filter(x=>x.fit.score>=.7);
+    const options=ready.length?ready:good.length?good:choices;
+    return options[((rotateDay()+offset)%Math.min(options.length,8)+options.length)%Math.min(options.length,8)];
+  }
+    const ico={bell:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>',clock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',right:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m9 5 7 7-7 7"/></svg>'};
   const iconFor=id=>MEALS.find(x=>x.id===id)?.icon||'🍽️';
   const mealLabel=id=>MEALS.find(x=>x.id===id)?.label||'Refeição';
   function statusLabel(f){if(f.plate){const keys=[...new Set([...f.missing.map(x=>x.k),...f.sideMissing])];return (f.proteinReady?'Proteína em casa':'Proteína para repor')+(keys.length?' · faltam '+keys.length+' itens':' · almoço completo');}return f.ready?'Você tem tudo':f.canAdapt?'Com adaptação':f.missing.length===1?'Falta 1 ingrediente':`Faltam ${f.missing.length} ingredientes`;}
   function notices(state){const date=mkDate(new Date());const today=mealNow(),mealIdx=MEALS.findIndex(x=>x.id===today);const out=[];for(let i=0;i<4;i++){const m=MEALS[(mealIdx+i)%4],r=dailyPick(m.id,state);if(!r)continue;const tag=date+'-'+m.id;if(prefs.dismissed[tag])continue;out.push({tag,meal:m,recipe:r});}const event=holiday();if(event){const seasonal=R.filter(r=>r.season===event.id).map(r=>({...r,fit:assess(r,state)})).sort((a,b)=>b.fit.score-a.fit.score)[0];if(seasonal&&!prefs.dismissed[date+'-festiva'])out.unshift({tag:date+'-festiva',meal:{label:event.label,icon:'🎁'},recipe:seasonal});}return out;}
   function recipeCard(r,featured=false){const f=r.fit;return `<button class="rc-card ${featured?'rc-featured':''}" data-recipe-action="open" data-recipe-id="${esc(r.id)}" aria-label="Ver ${esc(r.title)}"><span class="rc-food" aria-hidden="true">${esc(r.emoji)}</span><span class="rc-card-info"><span class="rc-card-title">${r.plate?'🍛 Prato feito: ':''}${esc(r.title)}</span><span class="rc-card-meta">${ico.clock} ${r.minutes} min · ${esc(r.source)}${r.plate?' · Arroz, feijão e salada':''}</span><span class="rc-stock ${f.ready?'rc-stock-ok':f.canAdapt?'rc-stock-adapt':''}">${f.ready?'✓ ':''}${esc(statusLabel(f))}</span></span><span class="rc-right">${ico.right}</span></button>`;}
   function mainList(state){const meal=prefs.meal||mealNow();const filter=D(prefs.search);let selected=listFor(meal,state,meal!=='almoco').filter(x=>x.meals.includes(meal)||x.season===holiday()?.id);if(prefs.onlyReady)selected=selected.filter(x=>x.fit.ready);if(filter)selected=selected.filter(x=>D(x.title).includes(filter)||D(x.source).includes(filter)||x.ingredients.some(a=>D(a[1]).includes(filter)));return selected.length?selected.map(x=>recipeCard(x)).join(''):'<div class="rc-empty">Nenhuma receita corresponde a estes filtros. Desative “Tenho tudo” ou tente outra busca.</div>';}
+  function saladList(state){
+    const filter=D(prefs.search);
+    let choices=saladChoices(state);
+    if(prefs.onlyReady)choices=choices.filter(x=>x.fit.ready);
+    if(filter)choices=choices.filter(x=>D(x.title).includes(filter)||x.ingredients.some(a=>D(a[1]).includes(filter)));
+    return choices.length?choices.map(x=>recipeCard(x)).join(''):'<div class="rc-empty">Nenhuma salada encontrada neste filtro. Confira a lista de ingredientes disponíveis.</div>';
+  }
   function recipeDetail(state,id){const r=R.find(x=>x.id===id);if(!r)return '<div class="rc-empty">Receita não encontrada.</div>';const fit=assess(r,state);const need=fit.rows.filter(x=>x.status==='missing'&&!x.optional);const at=fit.rows.filter(x=>x.status==='adapt'&&!x.optional);const sideNeed=fit.sideMissing||[];
     return `<main class="app-inner rc-page"><button class="rc-back" data-recipe-action="back">‹ Voltar às sugestões</button><div class="rc-detail-head"><span class="rc-detail-emoji">${r.emoji}</span><div class="rc-eyebrow">Receita verificada · ${esc(r.source)}</div><h1>${esc(r.title)}</h1><div class="rc-detail-metas">${ico.clock} ${r.minutes} min <span>•</span> ${esc(r.serves)}</div></div>
       <div class="rc-result ${fit.ready?'rc-result-ok':''}"><strong>${esc(statusLabel(fit))}</strong><span>Conferimos quais produtos estão marcados como disponíveis na sua lista. Não sabemos as quantidades que você tem.</span></div>${mealPlateMarkup(r,state)}
@@ -145,14 +192,15 @@
       <div class="rc-list-title"><div><h2>Ideias para você</h2><small>Receitas verificadas · ${ready} sem faltantes</small></div></div>
       <div class="rc-search-wrap"><span>⌕</span><input type="search" placeholder="Buscar prato ou ingrediente" value="${esc(prefs.search)}" data-recipe-search autocomplete="off" aria-label="Buscar receitas"></div>
       <label class="rc-only-ready"><input type="checkbox" data-recipe-ready ${prefs.onlyReady?'checked':''}><span>Mostrar somente receitas com todos os ingredientes</span></label>
-      <section id="rc-catalog">${mainList(state)}</section>
-      <a class="rc-source-link" style="margin-top:18px" href="https://panelinha.com.br/home/receitas" target="_blank" rel="noopener noreferrer">Explorar outras receitas no Panelinha ↗</a><p class="rc-footnote">Catálogo inicial selecionado de receitas reais do Panelinha. As quantidades são as exigidas pelas receitas, não as quantidades que há na sua geladeira. A consulta de novas receitas em tempo real será adicionada em uma integração futura.</p></main>`;}
-  function input(value,state){prefs.search=value;const el=document.getElementById('rc-catalog');if(el)el.innerHTML=mainList(state);}
+      <section id="rc-catalog">${mainList(state)}</section>${meal==='almoco'||meal==='janta'?`<div class="rc-list-title rc-salad-heading"><div><h2>🥗 Saladas para variar</h2><small>Receitas verdadeiras, com temperos e preparo · Escolha outra opção</small></div></div><section id="rc-salads-catalog">${saladList(state)}</section>`:''}
+      <a class="rc-source-link" style="margin-top:18px" href="https://panelinha.com.br/home/receitas" target="_blank" rel="noopener noreferrer">Explorar outras receitas no Panelinha ↗</a><p class="rc-footnote">Catálogo expandido com pratos e saladas de receitas brasileiras verificadas. As quantidades são as exigidas pelas receitas, não as quantidades que há na sua geladeira. A consulta de novas receitas em tempo real será adicionada em uma integração futura.</p></main>`;}
+  function input(value,state){prefs.search=value;const el=document.getElementById('rc-catalog');if(el)el.innerHTML=mainList(state);const salads=document.getElementById('rc-salads-catalog');if(salads)salads.innerHTML=saladList(state);}
   function action(action,id,state,helpers){const {render,showToast,save,makeId,go}=helpers;
     if(action==='meal'){prefs.meal=id;prefs.detail=null;persist();render();return;}
     if(action==='open'){if(!R.some(x=>x.id===id))return;prefs.detail=id;prefs.notifications=false;window.scrollTo(0,0);render();return;}
     if(action==='back'){prefs.detail=null;window.scrollTo(0,0);render();return;}
     if(action==='toggle-notices'){prefs.detail=null;prefs.notifications=!prefs.notifications;window.scrollTo(0,0);render();return;}
+    if(action==='salad-next'){prefs.saladOffsets[id]=(Number(prefs.saladOffsets[id])||0)+1;persist();render();return;}
     if(action==='next'){const k=mkDate(new Date())+'-'+id;prefs.offsets[k]=(Number(prefs.offsets[k])||0)+1;persist();render();return;}
     if(action==='ready'){prefs.onlyReady=!prefs.onlyReady;persist();render();return;}
     if(action==='dismiss'){prefs.dismissed[id]=true;persist();render();return;}
@@ -164,9 +212,9 @@
       const names=missing.map(x=>KEY_NAMES[x.k]||x.k);
       if(!names.length){showToast('Você já marcou todos os ingredientes como disponíveis.');return;}
       let created=0,unmarked=0,alreadyPending=0;
-      const existingProduct=k=>state.products.find(p=>{const n=D(p.name);if(k==='frango-peito'){const sub=state.subcategories.find(s=>s.id===p.subcategoryId);return n==='peito'&&D(sub?.name)==='frango'||n==='peito de frango';}if(['coxao-mole','costelinha-porco','costela-boi','peito-boi','carne-sol'].includes(k)){const sub=D(state.subcategories.find(s=>s.id===p.subcategoryId)?.name);if(k==='coxao-mole')return ['cha de dentro','coxao mole'].includes(n)||(n==='cha'&&sub==='boi');if(k==='costelinha-porco')return (n==='costelinha'&&sub==='porco')||n==='costelinha suina';if(k==='costela-boi')return n==='costela boi'||n==='costela bovina'||(n==='costela'&&sub==='boi');if(k==='peito-boi')return n==='peito bovino'||(n==='peito'&&sub==='boi');if(k==='carne-sol')return n==='carne de sol';}if(k==='flocao')return ['milharina','flocao de milho','flocao'].includes(n);if(k==='pimenta')return ['pimenta reino','pimenta do reino'].includes(n);if(k==='banana-terra')return ['banana terra','banana da terra'].includes(n);if(k==='milho')return ['milho verde','milho-verde'].includes(n);if(k==='colorau')return ['coloral','colorau'].includes(n);return n===D(KEY_NAMES[k]||k);});
+      const existingProduct=k=>state.products.find(p=>{const n=D(p.name);if(k==='coxa-frango'){const sub=D(state.subcategories.find(x=>x.id===p.subcategoryId)?.name);return (['cocha e sobre','coxa e sobrecoxa','coxa e sobre','sobrecoxa','coxa'].includes(n)&&sub==='frango')||['coxa de frango','sobrecoxa de frango'].includes(n);}if(k==='sardinha-fresca')return n==='sardinha fresca';if(k==='frango-peito'){const sub=state.subcategories.find(s=>s.id===p.subcategoryId);return n==='peito'&&D(sub?.name)==='frango'||n==='peito de frango';}if(['coxao-mole','costelinha-porco','costela-boi','peito-boi','carne-sol'].includes(k)){const sub=D(state.subcategories.find(s=>s.id===p.subcategoryId)?.name);if(k==='coxao-mole')return ['cha de dentro','coxao mole'].includes(n)||(n==='cha'&&sub==='boi');if(k==='costelinha-porco')return (n==='costelinha'&&sub==='porco')||n==='costelinha suina';if(k==='costela-boi')return n==='costela boi'||n==='costela bovina'||(n==='costela'&&sub==='boi');if(k==='peito-boi')return n==='peito bovino'||(n==='peito'&&sub==='boi');if(k==='carne-sol')return n==='carne de sol';}if(k==='flocao')return ['milharina','flocao de milho','flocao'].includes(n);if(k==='pimenta')return ['pimenta reino','pimenta do reino'].includes(n);if(k==='banana-terra')return ['banana terra','banana da terra'].includes(n);if(k==='milho')return ['milho verde','milho-verde'].includes(n);if(k==='colorau')return ['coloral','colorau'].includes(n);return n===D(KEY_NAMES[k]||k);});
       for(const item of missing){const key=item.k;const p=existingProduct(key);if(p){if(p.have){p.have=false;unmarked++;}else alreadyPending++;continue;}
-        const proteinSub={'coxao-mole':'boi','peito-boi':'boi','costela-boi':'boi','carne-sol':'boi','costelinha-porco':'porco','frango-peito':'frango'};const meatCategory=state.categories.find(c=>['carne','carnes'].includes(D(c.name)));const catId=(proteinSub[key]&&meatCategory?meatCategory:state.categories.find(c=>D(c.name)==='cesta basica')||state.categories[0])?.id;if(!catId)continue;
+        const proteinSub={'coxao-mole':'boi','peito-boi':'boi','costela-boi':'boi','carne-sol':'boi','costelinha-porco':'porco','frango-peito':'frango','coxa-frango':'frango','sardinha-fresca':'peixe'};const meatCategory=state.categories.find(c=>['carne','carnes'].includes(D(c.name)));const produceKeys=['tomate','tomate-cereja','cenoura','cebola','cebola-roxa','pepino','repolho','repolho-roxo','alface','beterraba','manga','hortela','coentro','cebolinha','alho','limao','salsinha','pimentao','pimentao-vermelho','salvia'];const produceCategory=state.categories.find(c=>['verduras','frutas','hortifruti','legumes'].includes(D(c.name)));const catId=(proteinSub[key]&&meatCategory?meatCategory:produceKeys.includes(key)&&produceCategory?produceCategory:state.categories.find(c=>D(c.name)==='cesta basica')||state.categories[0])?.id;if(!catId)continue;
         const subcategoryId=proteinSub[key]?state.subcategories.find(s=>s.categoryId===catId&&D(s.name)===proteinSub[key])?.id||null:null;
         state.products.push({id:makeId(),name:KEY_NAMES[key]||key,categoryId:catId,subcategoryId,have:false,imageKey:null,imageData:null});created++;
       }
@@ -240,6 +288,13 @@
 .rc-pf-title strong{font-size:15px;display:block;color:#23553b}.rc-pf-title small{font-size:11px;color:#708d77;display:block;margin-top:4px}
 .rc-pf-row{display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:7px;min-height:48px;border-bottom:1px solid #dfede2;font-size:12px}
 .rc-pf-row strong{font-weight:680;line-height:1.3}.rc-pf-row small{font-weight:750;font-size:10px;white-space:nowrap}.rc-pf-row small.ok{color:#26734b}.rc-pf-row small.no{color:#ad6730}
+
+.rc-pf-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:13px}
+.rc-pf-actions button{border:1px solid #a9d3b6;border-radius:11px;background:#fff;color:#246947;font-weight:750;font-size:11px;line-height:1.3;padding:11px 7px;min-height:43px}
+.rc-pf-actions button:first-child{background:#28734f;color:#fff;border-color:#28734f}
+.rc-pf-source{color:#657e6a;display:block;font-size:10px;margin-top:8px}
+.rc-salad-heading{margin-top:23px}
+@media(max-width:350px){.rc-pf-actions{grid-template-columns:1fr}}
 .rc-pf p{font-size:11px;line-height:1.5;color:#647b68;margin:11px 1px 0}
 .rc-page{padding-top:13px;padding-bottom:30px}.rc-page h1{font-size:27px;line-height:1.14;letter-spacing:-.9px;font-weight:810;margin:9px 0 8px}.rc-page h2{letter-spacing:-.45px}
 .rc-topline{display:flex;align-items:center;justify-content:space-between;gap:12px}.rc-eyebrow{text-transform:uppercase;letter-spacing:1.15px;font-weight:800;font-size:10px;color:#688576}
