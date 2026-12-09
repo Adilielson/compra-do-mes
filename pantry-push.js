@@ -75,16 +75,17 @@ function stockChanged(){
 }
 async function enable(){
  if(loading)return;
- const a=await account();
- if(!a){show('Primeiro entre com sua conta em “Sua lista na nuvem”, na tela Organizar.');return}
+ if(!hasCloud||!userId){show('Primeiro entre com sua conta em “Sua lista na nuvem”, na tela Organizar.');return}
  if(isIOS()&&!installed()){show('No iPhone, instale o Compra do Mês na Tela de Início pelo Safari e abra o ícone instalado para ativar o push.');return}
  if(!('Notification'in window)||!('PushManager'in window)||!('serviceWorker'in navigator)){show('Este navegador não permite notificações push.');return}
- // É necessário solicitar a permissão como resultado direto deste clique.
+ // Importante: solicitar a permissão ANTES de qualquer await (gesto do usuário no iOS).
  let permission=Notification.permission;
  if(permission==='default'){try{permission=await Notification.requestPermission()}catch{permission='denied'}}
  if(permission!=='granted'){show('Notificações não autorizadas. Você pode liberar nas configurações do iPhone/Android.');return}
  loading=true;paint();
  try{
+  const a=await account();
+  if(!a)throw Error('Sua sessão expirou. Entre novamente.');
   const reg=await navigator.serviceWorker.ready;
   let sub=await reg.pushManager.getSubscription();
   if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:PUB_VAPID});
